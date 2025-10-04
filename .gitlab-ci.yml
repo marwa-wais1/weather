@@ -1,0 +1,97 @@
+stages:
+  - lint
+  - spellcheck
+  - test
+  - coverage
+  - build
+  - deploy
+
+variables:
+  PYLINT_SCORE_THRESHOLD: "7.0"
+
+before_script:
+  - pip install pylint pytest pytest-cov coverage codespell setuptools wheel pyinstaller
+
+lint_code:
+  stage: lint
+  image: python:3.9
+  before_script:
+    - apt-get update && apt-get install -y python3-tk
+    - pip install pylint
+    - pip install -r requirements.txt
+  script:
+    - cd src
+    - pylint --exit-zero --output-format=colorized src | tee pylint_output.txt
+    - pylint_score=$(tail -n 2 pylint_output.txt | head -n 1 | awk '{print $7}' | cut -d'/' -f1)
+    - echo "Pylint score $pylint_score"
+    - if (( $(echo "$pylint_score < $PYLINT_SCORE_THRESHOLD") )); then echo "Pylint score is below threshold!" && exit 1; fi
+  artifacts:
+    paths:
+      - pylint_output.txt
+
+spellcheck:
+  stage: spellcheck
+  image: python:3.9
+  before_script:
+    - pip install codespell
+  script:
+    - codespell src
+    - codespell tests
+
+unittests:
+  stage: test
+  image: python:3.9
+  before_script:
+    - apt-get update && apt-get install -y python3-tk
+    - pip install pytest pytest-cov
+    - pip install -r requirements.txt
+  script:
+    - echo "API_KEY_VISUAL_CROSSING=$API_KEY_VISUAL_CROSSING" > .env
+    - PYTHONPATH=. pytest tests
+
+coverage:
+  stage: coverage
+  image: python:3.9
+  before_script:
+    - apt-get update && apt-get install -y python3-tk
+    - pip install coverage
+    - pip install pytest pytest-cov
+    - pip install -r requirements.txt
+  script:
+    - PYTHONPATH=. coverage run --source=src -m pytest
+    - x=$(coverage report -m | grep 'TOTAL'  | awk '{print $4}' | tr -d '%') 
+    - if (( $(echo "$x < 20" | bc -l) )); then echo "Coverage is below 20%!" && exit 1; fi
+    - coverage xml
+  artifacts:
+    paths:
+      - coverage.xml
+
+build:
+  stage: build
+  image: python:3.9
+  before_script:
+    - apt-get update && apt-get install -y python3-tk
+    - pip install setuptools wheel
+  script:
+    - python setup.py sdist bdist_wheel
+    - mkdir -p build-dist
+    - mv dist/* build-dist/
+  artifacts:
+    paths:
+      - build-dist/
+
+deploy:
+  stage: deploy
+  image: python:3.10
+  before_script:
+    - apt-get update && apt-get install -y python3-tk
+    - apt-get install -y libpython3.10
+    - pip install pyinstaller
+    - pip install -r requirements.txt
+  script:
+    -  PYTHONPATH=. pyinstaller LeWeather.spec
+  artifacts:
+    paths:
+      - dist/
+      - build/
+      - LeWeather.spec
